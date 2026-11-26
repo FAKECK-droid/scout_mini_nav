@@ -7,6 +7,8 @@ bt_navigator:
     bt_loop_duration: 10
     default_server_timeout: 20
     wait_for_service_timeout: 1000
+    default_nav_to_pose_bt_xml: /home/yan/ros2_ws/src/scout_mini_vln/vln_behavior_tree/behavior_trees/vln_nav2goal.xml
+    default_nav_through_poses_bt_xml: /home/yan/ros2_ws/src/scout_mini_vln/vln_behavior_tree/behavior_trees/vln_navthroughgoals.xml
     # 'default_nav_through_poses_bt_xml' and 'default_nav_to_pose_bt_xml' are use defaults:
     # nav2_bt_navigator/navigate_to_pose_w_replanning_and_recovery.xml
     # nav2_bt_navigator/navigate_through_poses_w_replanning_and_recovery.xml
@@ -59,6 +61,10 @@ bt_navigator:
       - nav2_assisted_teleop_cancel_bt_node
       - nav2_drive_on_heading_cancel_bt_node
       - nav2_is_battery_charging_condition_bt_node
+      - vln_get_latest_color_image_service_bt_node
+      - vln_update_goal_bt_node
+      - vln_navigation_event_bt_node
+      - vln_submit_surrounding_images_bt_node
 
 bt_navigator_navigate_through_poses_rclcpp_node:
   ros__parameters:
@@ -89,50 +95,118 @@ controller_server:
       yaw_goal_tolerance: 0.42
       stateful: true  # Latch XY arrival while the PID aligns goal yaw.
     FollowPath:
-      plugin: neupan_controller::NeupanController
-      # Runtime tuning is supported; see README for the full list.
-      # Initialization only: points_topic, dune_checkpoint, receding, step_time,
-      # ipath.interval and pan.nrmp_max_num (cleanup/configure to change).
-      points_topic: /cloud_registered_body
-      pointcloud_timeout: 2.0
-      # Height and XY range in robot_base_frame at the cloud's timestamp.
-      min_obstacle_height: 0.05
-      max_obstacle_height: 0.8
-      min_obstacle_range: 0.0
-      # Keep current points plus the 1 s horizon inside the model training range +/-5 m.
-      max_obstacle_range: 3.5
-      # Explicit model path on this Jetson; package-relative paths are also supported.
-      dune_checkpoint: /home/yan/ros2_ws/src/neupan_cpp/neupan_controller/models/scout_mini_waffle/scout_mini.bin
-      receding: 20
-      # A 1 s horizon at the same QP size; control still updates at 20 Hz.
-      step_time: 0.1
-      # Match velocity_smoother: do not clip v independently after optimization.
-      ref_speed: 0.3
-      max_speed: [0.3, 0.6]  # 原来 [0.3, 1.0]
-      max_acce: [1.0, 0.5]   # 原来 [1.0, 2.0]
-      collision_threshold: 0.02
-      goal_yaw_pid:
-        kp: 1.5
-        ki: 0.05
-        kd: 0.1
-      ipath:
-        interval: 0.05
-        close_threshold: 0.1
-        ind_range: 10
-      pan:
-        iter_num: 2
-        dune_max_num: 100
-        nrmp_max_num: 10
-        iter_threshold: 0.1
-      adjust:
-        q_s: [1.0, 1.0, 1.0]
-        # Favor forward progress over pursuing an unnecessarily large clearance.
-        p_u: 2.0
-        eta: 1.0
-        d_max: 0.3
-        d_min: 0.1
-        ro_obs: 400.0
-        bk: 0.1
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 50
+      model_dt: 0.1
+      batch_size: 2000
+      vx_std: 0.2
+      vy_std: 0.0
+      wz_std: 0.4
+      vx_max: 0.5
+      vx_min: -0.35
+      vy_max: 0.0
+      wz_max: 1.0
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_min: 0.0
+      ay_max: 0.0
+      az_max: 3.5
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "DiffDrive"
+      visualize: false
+      critic_index_to_visualize: 0
+      regenerate_noises: false
+      sgf_order: 2
+      TrajectoryVisualizer:
+        trajectory_step: 5
+        time_step: 3
+      TrajectoryValidator:
+        plugin: "mppi::DefaultOptimalTrajectoryValidator"
+        collision_lookahead_time: 2.0
+        consider_footprint: false
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: false
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      # ObstaclesCritic:
+      #   enabled: true
+      #   cost_power: 1
+      #   repulsion_weight: 1.5
+      #   critical_weight: 20.0
+      #   consider_footprint: false
+      #   collision_cost: 10000.0
+      #   collision_margin_distance: 0.1
+      #   near_goal_distance: 0.5
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.81
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 1.0
+        trajectory_point_step: 2
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
+        mode: 0
+      # VelocityDeadbandCritic:
+      #   enabled: true
+      #   cost_power: 1
+      #   cost_weight: 35.0
+      #   deadband_velocities: [0.05, 0.05, 0.05]
+      # OmniConstraintCritic:
+      #   enabled: true
+      #   cost_power: 1
+      #   cost_weight: 4.0
+      # MecanumCritic:
+      #   enabled: true
+      #   cost_power: 1
+      #   cost_weight: 4.0
+      #   vx_max: 0.5
+      #   vy_max: 0.5
+      #   wz_max: 1.7
+      # TwirlingCritic:
+      #   enabled: true
+      #   twirling_cost_power: 1
+      #   twirling_cost_weight: 10.0
 
 # Humble controller_server creates this node even for a map-free controller.
 local_costmap:
@@ -150,7 +224,7 @@ local_costmap:
       # The thin server entry point sets plugins/filters to typed empty arrays.
       # Do not put [] here: Humble may reject untyped empty YAML arrays.
       # EXACT training vertices/order for the bundled Scout model (0.627 x 0.549 m).
-      footprint: "[[0.3135, 0.2745], [-0.3135, 0.2745], [-0.3135, -0.2745], [0.3135, -0.2745]]"
+      footprint: "[[0.22815, 0.24705], [-0.33615, 0.24705], [-0.33615, -0.24705], [0.22815, -0.24705]]"
       footprint_padding: 0.0
       plugins: ["obstacle_layer","inflation_layer"]
       obstacle_layer:
@@ -168,7 +242,7 @@ local_costmap:
           data_type: "PointCloud2"
           raytrace_max_range: 3.0
           raytrace_min_range: 0.0
-          obstacle_max_range: 2.5
+          obstacle_max_range: 3.0
           obstacle_min_range: 0.0
       always_send_full_costmap: True
       inflation_layer:
@@ -179,12 +253,12 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      update_frequency: 1.0
+      update_frequency: 2.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
       use_sim_time: False
-      footprint: "[[0.3135, 0.2745], [-0.3135, 0.2745], [-0.3135, -0.2745], [0.3135, -0.2745]]"
+      footprint: "[[0.22815, 0.24705], [-0.33615, 0.24705], [-0.33615, -0.24705], [0.22815, -0.24705]]"
       footprint_padding: 0.00
       resolution: 0.05
       track_unknown_space: true
@@ -201,7 +275,7 @@ global_costmap:
           data_type: "PointCloud2"
           raytrace_max_range: 3.0
           raytrace_min_range: 0.0
-          obstacle_max_range: 2.5
+          obstacle_max_range: 3.0
           obstacle_min_range: 0.0
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -233,8 +307,8 @@ planner_server:
     planner_plugins: ["GridBased"]
     GridBased:
       plugin: "nav2_navfn_planner/NavfnPlanner"
-      tolerance: 0.05
-      use_astar: False
+      tolerance: 0.5
+      use_astar: true
       allow_unknown: true
 
 smoother_server:

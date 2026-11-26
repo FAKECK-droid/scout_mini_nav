@@ -11,7 +11,7 @@ driver_arguments:
   serial_number: ''
   usb_port: ''
   device_num: 1
-  uvc_backend: libuvc
+  uvc_backend: v4l2
   product_id: ''
   enable_point_cloud: false
   cloud_frame_id: ''
@@ -21,7 +21,7 @@ driver_arguments:
   color_width: 1280
   color_height: 720
   color_fps: 15
-  color_format: MJPG
+  color_format: RGB
   enable_color: true
   color_flip: false
   color_qos: sensor_data
